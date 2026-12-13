@@ -1,0 +1,34 @@
+name: Recover Perth ATC WebView
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apktool
+
+      - name: Decode application
+        run: apktool d -f V34_icon.apk -o decoded
+
+      - name: Recover application code
+        run: |
+          mkdir recovered
+          find decoded -type d -path '*/au/brant/perthatc' -exec cp -r {} recovered/ \;
+          cp decoded/AndroidManifest.xml recovered/
+          cp decoded/apktool.yml recovered/
+
+      - name: Upload recovered code
+        uses: actions/upload-artifact@v4
+        with:
+          name: Perth-ATC-Recovered
+          path: recovered/
