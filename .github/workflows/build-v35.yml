@@ -104,7 +104,7 @@ jobs:
           PY
 
       - name: Rebuild application
-        run: apktool b decoded -o unsigned.apk
+        run: apktool b -f decoded -o unsigned.apk
 
       - name: Align APK
         run: zipalign -f 4 unsigned.apk aligned.apk
