@@ -1,0 +1,139 @@
+name: Build Perth ATC V35
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apktool apksigner zipalign
+
+      - name: Decode APK
+        run: apktool d -f V34_icon.apk -o decoded
+
+      - name: Apply WebView improvements
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          files = list(Path("decoded").rglob(
+              "ComposableSingletons$MainActivityKt$lambda-6$1$2.smali"))
+          assert len(files) == 1
+          p = files[0]
+          s = p.read_text()
+
+          pattern = (
+              r'const-string v1, "Mozilla/5\.0[^"\n]*"\s+'
+              r'invoke-virtual \{v0, v1\}, '
+              r'Landroid/webkit/WebSettings;->setUserAgentString'
+              r'\(Ljava/lang/String;\)V'
+          )
+
+          replacement = """
+              invoke-static {}, Landroid/webkit/CookieManager;->getInstance()Landroid/webkit/CookieManager;
+              move-result-object v0
+              const/4 v1, 0x1
+              invoke-virtual {v0, v1}, Landroid/webkit/CookieManager;->setAcceptCookie(Z)V
+              invoke-virtual {v0}, Landroid/webkit/CookieManager;->flush()V
+          """
+
+          s, count = re.subn(pattern, replacement, s)
+          assert count == 1
+
+          old = "Lcom/google/accompanist/web/AccompanistWebViewClient;"
+          new = "Lau/brant/perthatc/AdFilterClient;"
+
+          s = s.replace(
+              "new-instance v36, " + old,
+              "new-instance v36, " + new)
+          s = s.replace(
+              "invoke-direct/range {v36 .. v36}, " + old + "-><init>()V",
+              "invoke-direct/range {v36 .. v36}, " + new + "-><init>()V")
+          assert new in s
+          p.write_text(s)
+
+          client = """
+          .class public Lau/brant/perthatc/AdFilterClient;
+          .super Lcom/google/accompanist/web/AccompanistWebViewClient;
+
+          .method public constructor <init>()V
+              .locals 0
+              invoke-direct {p0}, Lcom/google/accompanist/web/AccompanistWebViewClient;-><init>()V
+              return-void
+          .end method
+
+          .method public shouldInterceptRequest(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Landroid/webkit/WebResourceResponse;
+              .locals 4
+              invoke-interface {p2}, Landroid/webkit/WebResourceRequest;->getUrl()Landroid/net/Uri;
+              move-result-object v0
+              invoke-virtual {v0}, Landroid/net/Uri;->getHost()Ljava/lang/String;
+              move-result-object v0
+              if-eqz v0, :allow
+
+              const-string v1, "(?i)(.*\\\\.)?(doubleclick\\\\.net|googlesyndication\\\\.com|googleadservices\\\\.com|adnxs\\\\.com|rubiconproject\\\\.com|pubmatic\\\\.com)"
+              invoke-virtual {v0, v1}, Ljava/lang/String;->matches(Ljava/lang/String;)Z
+              move-result v1
+              if-eqz v1, :allow
+
+              new-instance v0, Landroid/webkit/WebResourceResponse;
+              const-string v1, "text/plain"
+              const-string v2, "UTF-8"
+              const/4 v3, 0x0
+              invoke-direct {v0, v1, v2, v3}, Landroid/webkit/WebResourceResponse;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/io/InputStream;)V
+              return-object v0
+
+              :allow
+              invoke-super {p0, p1, p2}, Lcom/google/accompanist/web/AccompanistWebViewClient;->shouldInterceptRequest(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Landroid/webkit/WebResourceResponse;
+              move-result-object v0
+              return-object v0
+          .end method
+          """
+          (p.parent / "AdFilterClient.smali").write_text(client)
+          print("WebView patch applied")
+          PY
+
+      - name: Rebuild application
+        run: apktool b decoded -o unsigned.apk
+
+      - name: Align APK
+        run: zipalign -f 4 unsigned.apk aligned.apk
+
+      - name: Create signing key
+        run: |
+          keytool -genkeypair \
+            -keystore perth.jks \
+            -storepass android \
+            -keypass android \
+            -alias perth \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Perth ATC"
+
+      - name: Sign APK
+        run: |
+          apksigner sign \
+            --ks perth.jks \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out Perth-ATC-V35.apk aligned.apk
+
+      - name: Verify APK
+        run: apksigner verify --verbose Perth-ATC-V35.apk
+
+      - name: Upload installation file
+        uses: actions/upload-artifact@v4
+        with:
+          name: Perth-ATC-V35
+          path: Perth-ATC-V35.apk
