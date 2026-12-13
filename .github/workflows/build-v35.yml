@@ -19,7 +19,7 @@ jobs:
           sudo apt-get install -y apktool apksigner zipalign
 
       - name: Decode APK
-        run: apktool d -f V34_icon.apk -o decoded
+        run: apktool d -f -r V34_icon.apk -o decoded
 
       - name: Apply WebView improvements
         run: |
